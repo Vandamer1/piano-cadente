@@ -72,6 +72,13 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--rh)}
 .filebtn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:10px;background:var(--rh);color:#06121d;font-weight:600;cursor:pointer;margin:10px 0}
 .filebtn input{display:none}
 .note{color:var(--mute);font-size:13px}
+.calrow{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 10px;border-bottom:1px solid #20262f}
+#calCard{position:absolute;left:50%;top:8px;transform:translateX(-50%);width:min(480px,94%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 14px;box-shadow:0 8px 30px rgba(0,0,0,.5);z-index:3}
+#calCard .top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+#calKey{font-size:30px;font-weight:700;color:var(--ok);line-height:1.1}
+#calDots{display:flex;gap:6px}#calDots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--ok)}#calDots i.on{background:var(--ok)}
+#calTxt{margin:4px 0 8px;color:#cfd6e2;min-height:1.4em}
+#calCard .row{display:flex;gap:6px;flex-wrap:wrap}
 @media (max-width:780px){.ttl{display:none}}
 @media (max-height:440px){.card{padding:8px}.card>div{padding:12px 16px}.card h2{font-size:19px;margin-bottom:4px}.card ol{margin:2px 0 8px;font-size:14px;line-height:1.35}.card .note{margin:0 0 8px}}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
@@ -98,11 +105,16 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--rh)}
     <div id="zoom"><button id="zOut" aria-label="Rimpicciolisci tastiera">−</button><button id="zIn" aria-label="Ingrandisci tastiera">+</button><button id="zFit">Brano</button></div>
     <div id="meter"><i></i></div>
     <div id="toast"></div>
+    <div id="calCard" hidden>
+      <div class="top"><div id="calKey">—</div><div id="calDots"><i></i><i></i><i></i></div><div class="sub" id="calProg"></div></div>
+      <div id="calTxt"></div>
+      <div class="row"><button id="calSkip">Salta tasto</button><button id="calRedo">Ripeti tasto</button><button id="calExit">Fine</button></div>
+    </div>
     <div class="card" id="intro" hidden><div>
       <h2>Piano Cadente</h2>
       <ol>
         <li>Metti il telefono <b>in orizzontale</b> sul leggio, vicino agli altoparlanti della tastiera.</li>
-        <li>Tocca il <b>microfono</b>, dai il permesso, poi <b>Calibra silenzio</b> (2 secondi senza suonare).</li>
+        <li>Tocca il <b>microfono</b> e dai il permesso. Poi in Impostazioni fai <b>Calibra i tasti › Veloce</b>: premi ogni tasto verde 3 volte (circa 2 minuti, una volta sola).</li>
         <li><b>Attesa</b>: la canzone si ferma finché non suoni le note giuste. <b>Scorri</b>: va avanti a tempo. <b>Ascolta</b>: la senti suonare.</li>
         <li>Carica i tuoi file <b>.mid</b> dal pulsante con la nota musicale in alto a sinistra.</li>
         <li>Sulle note: trascina <b>su/giù</b> per andare avanti o indietro, <b>di lato</b> per spostarti sulla tastiera, <b>due dita</b> per lo zoom.</li>
@@ -133,6 +145,8 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--rh)}
   <div class="body">
     <h4>Microfono</h4>
     <div class="fld"><label>Calibra silenzio<small>Stai in silenzio 2 secondi</small></label><button id="bCal">Calibra</button></div>
+    <div class="fld"><label>Calibra i tasti<small id="calStat">Premi ogni tasto 3 volte: l'app impara il suono della tua tastiera</small></label></div>
+    <div class="calrow"><button data-cal="fast">Veloce (21 tasti)</button><button data-cal="song">Tasti del brano</button><button data-cal="all">Tutti i 61</button><button id="calClear">Cancella</button></div>
     <div class="fld"><label for="sThr">Sensibilità<small>Più a destra = sente note più deboli, ma sbaglia di più</small></label><input type="range" id="sThr" min="4" max="20" step="1"></div>
     <div class="fld"><label for="sRise">Rilevamento attacco<small>Quanto deve crescere il suono quando premi</small></label><input type="range" id="sRise" min="2" max="12" step="1"></div>
     <div class="fld"><label for="sChord">Accordi<span class="exp">sperimentale</span><small>Quante note dell'accordo devono essere sentite</small></label><select id="sChord"><option value="all">Tutte</option><option value="most">Tutte meno una</option><option value="one">Almeno una</option></select></div>
@@ -241,7 +255,46 @@ function makeDetector(sr,fft,lo=24,hi=108){
     }
     keys.push({m,hs});
   }
-  return {sr,fft,binHz,keys,lo,hi,maxBin};
+  maxBin=Math.min(nb-1,Math.ceil(fmax/binHz)+8);
+  return {sr,fft,binHz,keys,lo,hi,maxBin,fmax};
+}
+/* Profili calibrati: per ogni tasto, i suoi armonici reali [h, rapporto f/(h·f0), peso]. */
+function profileBins(det,m,prof){
+  const f0=midiFreq(m),out=[];
+  for(const [h,r,w] of prof){const f=h*f0*r;if(f>det.fmax)continue;const c=f/det.binHz,wd=Math.max(0,Math.round(f*0.012/det.binHz));
+    out.push({a:Math.max(1,Math.round(c)-wd),b:Math.min(det.maxBin,Math.round(c)+wd),h,w})}
+  return out.length>=2?out:null;
+}
+function setProfiles(det,profs){
+  const ms=Object.keys(profs||{}).map(Number);
+  for(const k of det.keys){
+    k.tp=null;k.cal=0;if(!ms.length)continue;
+    let best=null,bd=99;for(const c of ms){const d=Math.abs(c-k.m);if(d<bd||(d===bd&&c<best)){bd=d;best=c}}
+    if(bd<=7){k.tp=profileBins(det,k.m,profs[best]);k.cal=k.tp?(bd===0?2:1):0}
+  }
+}
+function gridScore(det,ex,m){
+  const f0=midiFreq(m);let s=0;
+  for(let h=1;h<=6;h++){const f=h*f0;if(f>det.fmax)break;const c=f/det.binHz,w=Math.max(0,Math.round(f*0.014/det.binHz));let mx=0;
+    for(let b=Math.max(1,Math.round(c)-w);b<=Math.min(det.maxBin,Math.round(c)+w);b++)if(ex[b]>mx)mx=ex[b];s+=mx}
+  return s;
+}
+function buildProfile(det,m,ex,raw){
+  const f0=midiFreq(m),c=[];
+  for(let h=1;h<=12;h++){
+    const f=h*f0;if(f>det.fmax)break;
+    const lo=Math.max(2,Math.floor(f*0.97/det.binHz)),hi=Math.min(det.maxBin-2,Math.ceil(f*1.03/det.binHz));
+    let k=-1,mx=-1e9;for(let b=lo;b<=hi;b++)if(ex[b]>mx){mx=ex[b];k=b}
+    if(k<0||mx<12)continue;
+    const sd=10*Math.log10((Math.pow(10,raw[k-3]/10)+Math.pow(10,raw[Math.min(det.maxBin,k+3)]/10))/2);
+    if(raw[k]-sd<8)continue;
+    const y0=raw[k-1],y1=raw[k],y2=raw[k+1],den=y0-2*y1+y2,dk=den<0?Math.max(-0.5,Math.min(0.5,0.5*(y0-y2)/den)):0;
+    c.push([h,(k+dk)*det.binHz/(h*f0),mx]);
+  }
+  if(c.length<2||!c.some(x=>x[0]<=3))return null;
+  c.sort((a,b)=>b[2]-a[2]);
+  const top=c.slice(0,8),s=top.reduce((a,x)=>a+Math.pow(10,x[2]/40),0);
+  return top.map(([h,r,d])=>[h,+r.toFixed(4),+(Math.pow(10,d/40)/s).toFixed(4)]).sort((a,b)=>a[0]-b[0]);
 }
 function makeTracker(det){
   const n=det.keys.length;
@@ -264,6 +317,17 @@ function trackStep(T,db,now,o){
   for(let b=0;b<nb;b++){const v=db[b];lin[b]=v>-200?Math.pow(10,v/10):1e-20}
   const side=k=>{let s=0,c=0;for(const d of [-3,3]){const q=k+d;if(q>0&&q<nb){s+=lin[q];c++}}return 10*Math.log10(s/Math.max(1,c)+1e-20)};
   for(let i=0;i<n;i++){
+    const tp=K[i].tp;
+    if(tp){
+      let sum=0,ws=0,pr=0,od=0,f1=0,hasH1=false;
+      for(const tb of tp){
+        let k=tb.a,mx=-1e9;for(let b=tb.a;b<=tb.b;b++)if(db[b]>mx){mx=db[b];k=b}
+        const ex=x[k],pk=(mx>-200?mx:-200)-side(k);ws+=tb.w;if(tb.h===1&&tb.w>=0.08)hasH1=true;
+        if(pk>=pkTh&&ex>0){sum+=tb.w*ex;if(ex>pth){pr+=tb.w;if(tb.h&1)od=1;if(tb.h===1)f1=1}}
+      }
+      E[i]=ws?sum/ws:0;ratio[i]=ws?pr/ws:0;odd[i]=od;T.h1[i]=hasH1?f1:od;
+      continue;
+    }
     const hs=K[i].hs;let sum=0,c=0,p=0,od=0,f1=0;
     for(let j=0;j<hs.length;j++){
       const hh=hs[j];let k=hh.a,mx=-1e9;for(let b=hh.a;b<=hh.b;b++)if(db[b]>mx){mx=db[b];k=b}
@@ -328,7 +392,7 @@ function trackCalibEnd(T){
   for(let b=0;b<nb;b++){for(let k=0;k<fr.length;k++)col[k]=fr[k][b];col.sort();T.fb[b]=col[Math.floor(0.9*(col.length-1))]+2}
   T.hist=[];T.pend=[];return true;
 }
-if(typeof module!=='undefined')module.exports={parseMidi,makeDetector,makeTracker,trackStep,trackCalibEnd,midiFreq,noteName,isBlack};
+if(typeof module!=='undefined')module.exports={parseMidi,makeDetector,setProfiles,buildProfile,gridScore,makeTracker,trackStep,trackCalibEnd,midiFreq,noteName,isBlack};
 </script>
 
 <script>
@@ -522,7 +586,7 @@ function maybeWrong(m,src){
 function setFlash(m,kind){flash.set(m,{kind,until:performance.now()/1000+(kind==='bad'?0.5:0.3)})}
 function finish(){
   finished=true;setPlay(false);
-  const c=$('#endCard');c.hidden=false;
+  const c=$('#endCard');c.hidden=false;$('#eAgain').hidden=false;
   if(cfg.mode==='wait'){
     const tot=groups.filter(g=>g.t>=(loopA??-1e9)).length||1;
     const pct=Math.round(100*stats.onTime/Math.max(1,stats.groups));
@@ -571,6 +635,7 @@ async function micStart(){
     an.fftSize=+cfg.fft;an.smoothingTimeConstant=0.5;src.connect(an);
     Object.assign(mic,{on:true,stream:s,an,src,buf:new Float32Array(an.frequencyBinCount),tbuf:new Float32Array(an.fftSize),
       trk:makeTracker(makeDetector(c.sampleRate,+cfg.fft,24,100))});
+    setProfiles(mic.trk.det,store.get('pc.tpl',{}));
     $('#bMic').className='ib on';$('#meter').style.display='block';
     toast('Microfono attivo. Per risultati migliori: Impostazioni › Calibra silenzio.');
   }catch(e){
@@ -589,6 +654,7 @@ function micStep(now){
   mic.an.getFloatTimeDomainData(mic.tbuf);
   let s=0;const N=mic.tbuf.length,k0=N-2048;for(let i=k0;i<N;i++)s+=mic.tbuf[i]*mic.tbuf[i];
   mic.level=Math.sqrt(s/2048);
+  if(cal.on){calStep(now);return}
   if(mic.calUntil){
     if(now>=mic.calUntil){mic.calUntil=0;toast(trackCalibEnd(mic.trk)?'Calibrazione fatta.':'Calibrazione non riuscita, riprova.')}
     trackStep(mic.trk,mic.buf,now,{thr:cfg.thr,rise:cfg.rise});return;
@@ -601,6 +667,103 @@ function calibrate(){
   if(!mic.on){toast('Prima attiva il microfono.');return}
   mic.trk.cal=[];mic.calUntil=performance.now()/1000+2;toast('Silenzio per 2 secondi…',2200);
 }
+
+/* ---------- calibrazione dei tasti ---------- */
+const cal={on:false,keys:[],idx:0,phase:'',snaps:[],res:{},profs:{},hist:[]};
+const PRESSES=3;
+function calKeys(kind){
+  if(kind==='song')return [...new Set(notes.map(n=>n.m))].filter(m=>m>=24&&m<=100).sort((a,b)=>a-b);
+  const out=[];for(let m=36;m<=96;m+=kind==='fast'?3:1)out.push(m);return out;
+}
+async function calStart(kind){
+  const keys=calKeys(kind);if(!keys.length){toast('Nessun tasto da calibrare.');return}
+  if(!mic.on){await micStart();if(!mic.on)return}
+  setPlay(false);$('#set').hidden=true;$('#endCard').hidden=true;
+  Object.assign(cal,{on:true,keys,idx:0,phase:'silence',t0:performance.now()/1000,snaps:[],res:{},profs:Object.assign({},store.get('pc.tpl',{})),hist:[],armed:true,peak:-1e9,capEnd:0});
+  mic.trk.cal=[];$('#calCard').hidden=false;$('#hud').style.visibility='hidden';
+  calUI('Silenzio per 2 secondi: sto ascoltando il rumore della stanza…');
+}
+function calFocus(m){
+  let w=m;while(isBlack(w))w--;const wi=whitesAll.indexOf(w);if(wi<0)return;
+  if(vw>22)vw=22;const g=geo.get(m);
+  if(!g||g.x<W*0.1||g.x+g.w>W*0.9){vx=wi-vw/2;clampView()}
+  layout();
+}
+function calUI(msg){
+  const m=cal.keys[cal.idx];
+  $('#calKey').textContent=cal.phase==='silence'?'Silenzio':(m!=null?noteName(m,cfg.labels==='en'?'en':'it'):'Fatto');
+  [...$('#calDots').children].forEach((d,i)=>d.classList.toggle('on',i<cal.snaps.length));
+  $('#calProg').textContent=cal.phase==='silence'?'':`Tasto ${Math.min(cal.idx+1,cal.keys.length)} di ${cal.keys.length}`;
+  if(msg!=null)$('#calTxt').textContent=msg;
+  if(m!=null&&cal.phase!=='silence')calFocus(m);
+}
+function calStep(now){
+  const T=mic.trk,det=T.det,db=mic.buf;
+  if(cal.phase==='silence'){
+    trackStep(T,db,now,{thr:cfg.thr,rise:cfg.rise});
+    if(now-cal.t0>=2){trackCalibEnd(T);cal.phase='listen';cal.hist=[];calUI('Premi il tasto verde e rilascialo. 3 volte, con calma.')}
+    return;
+  }
+  const m=cal.keys[cal.idx];if(m==null)return;
+  const a=Math.max(1,Math.floor(midiFreq(m)*0.9/det.binHz)),b=det.maxBin;
+  let P=0,F=0;for(let k=a;k<=b;k++){const v=db[k]>-200?db[k]:-200;P+=Math.pow(10,v/10);F+=Math.pow(10,T.fb[k]/10)}
+  P=10*Math.log10(P+1e-20);F=10*Math.log10(F+1e-20);
+  cal.hist.push({t:now,P});while(cal.hist.length>2&&now-cal.hist[0].t>0.2)cal.hist.shift();
+  if(cal.phase==='listen'){
+    if(!cal.armed){if(P<cal.peak-6||now-cal.capEnd>1.5)cal.armed=true;else cal.peak=Math.max(cal.peak,P)}
+    let mn=1e9;for(const h of cal.hist)if(h.P<mn)mn=h.P;
+    if(cal.armed&&P-mn>8&&P-F>10){cal.phase='cap';cal.capT=now;cal.acc=new Float64Array(b+1);cal.accX=new Float64Array(b+1);cal.n=0}
+    return;
+  }
+  if(cal.phase==='cap'){
+    const el=now-cal.capT;
+    if(el>=0.06){for(let k=0;k<=b;k++){const v=db[k]>-200?db[k]:-200;cal.acc[k]+=Math.pow(10,v/10);cal.accX[k]+=Math.pow(10,(v-T.fb[k])/10)}cal.n++}
+    if(el<0.3)return;
+    cal.phase='listen';cal.armed=false;cal.peak=P;cal.capEnd=now;
+    if(!cal.n)return;
+    const raw=new Float32Array(b+1),ex=new Float32Array(b+1);
+    for(let k=0;k<=b;k++){raw[k]=10*Math.log10(cal.acc[k]/cal.n+1e-20);ex[k]=10*Math.log10(cal.accX[k]/cal.n+1e-20)}
+    const s0=gridScore(det,ex,m);
+    if(s0<15){calUI('Non ti sento bene: premi un po\' più forte o avvicina il telefono agli altoparlanti.');return}
+    for(const d of [-2,-1,1,2])if(gridScore(det,ex,m+d)>s0*1.3+5){calUI('Mi sembra un altro tasto: premi quello verde.');return}
+    cal.snaps.push({raw,ex});setFlash(m,'ok');
+    if(cal.snaps.length<PRESSES){calUI(`Bene! Ancora ${PRESSES-cal.snaps.length}.`);return}
+    calFinishKey(m);
+  }
+}
+function calFinishKey(m){
+  const det=mic.trk.det,b=det.maxBin,n=cal.snaps.length,raw=new Float32Array(b+1),ex=new Float32Array(b+1);
+  for(let k=0;k<=b;k++){let r=0,x=0;for(const sn of cal.snaps){r+=Math.pow(10,sn.raw[k]/10);x+=Math.pow(10,sn.ex[k]/10)}raw[k]=10*Math.log10(r/n);ex[k]=10*Math.log10(x/n)}
+  const prof=buildProfile(det,m,ex,raw);
+  if(prof){cal.profs[m]=prof;cal.res[m]='ok'}else cal.res[m]='fail';
+  calNext(prof?'Imparato!':'Questo tasto non l\'ho capito bene: lo salto.');
+}
+function calNext(msg){
+  cal.snaps=[];cal.idx++;
+  if(cal.idx>=cal.keys.length){calEnd();return}
+  cal.phase='listen';calUI((msg?msg+' ':'')+'Ora il prossimo tasto verde.');
+}
+function calSave(){
+  store.set('pc.tpl',cal.profs);
+  if(mic.trk)setProfiles(mic.trk.det,cal.profs);
+  calStat();
+}
+function calEnd(){
+  calSave();
+  const ok=Object.values(cal.res).filter(v=>v==='ok').length;
+  const bad=Object.keys(cal.res).filter(k=>cal.res[k]!=='ok').map(k=>noteName(+k,cfg.labels==='en'?'en':'it'));
+  cal.on=false;$('#calCard').hidden=true;$('#hud').style.visibility='';
+  const c=$('#endCard');c.hidden=false;$('#eAgain').hidden=true;
+  $('#endTitle').textContent='Calibrazione completata';$('#endBig').textContent=ok+' tasti';
+  $('#endSub').textContent=(bad.length?`Da rifare: ${bad.join(', ')}. `:'')+'Ora suona liberamente: i pallini grigi sui tasti mostrano cosa sento.';
+  finished=false;
+}
+function calStat(){const n=Object.keys(store.get('pc.tpl',{})).length;$('#calStat').textContent=n?`Tasti calibrati: ${n}. Gli altri usano il tasto calibrato più vicino.`:'Premi ogni tasto 3 volte: l\'app impara il suono della tua tastiera'}
+document.querySelectorAll('[data-cal]').forEach(b=>b.onclick=()=>calStart(b.dataset.cal));
+$('#calClear').onclick=()=>{try{localStorage.removeItem('pc.tpl')}catch(e){}if(mic.trk)setProfiles(mic.trk.det,{});calStat();toast('Calibrazione dei tasti cancellata.')};
+$('#calSkip').onclick=()=>{const m=cal.keys[cal.idx];if(m!=null&&!cal.res[m])cal.res[m]='skip';calNext('Saltato.')};
+$('#calRedo').onclick=()=>{cal.snaps=[];cal.phase='listen';calUI('Ricominciamo questo tasto: 3 pressioni.')};
+$('#calExit').onclick=()=>{if(Object.keys(cal.res).length)calEnd();else{cal.on=false;$('#calCard').hidden=true;$('#hud').style.visibility=''}};
 
 /* ---------- disegno ---------- */
 let W=0,H=0,dpr=1,kbH=0,kbY=0;const geo=new Map();
@@ -646,6 +809,7 @@ function draw(now){
     }
   }
   cx.restore();
+  if(cal.on&&cal.phase!=='silence'&&cal.keys[cal.idx]!=null)lit.set(cal.keys[cal.idx],'#57d68d');
   let gMin=999,gMax=-1;for(const [m,g] of geo)if(g.x>=-1&&g.x+g.w<=W+1){if(m<gMin)gMin=m;if(m>gMax)gMax=m}
   for(let i=lower(t-0.2);i<notes.length;i++){
     const n=notes[i];if(n.s>tTop)break;if(n.e<t||!active(n)||n.st===2)continue;
@@ -859,7 +1023,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)se
 document.addEventListener('keydown',e=>{if(e.target.tagName==='SELECT'||e.target.tagName==='INPUT')return;if(e.code==='Space'){e.preventDefault();$('#bPlay').click()}});
 new ResizeObserver(()=>layout()).observe($('#stage'));
 
-updMode();updHands();updSpeed();
+updMode();updHands();updSpeed();calStat();
 openSong(store.get('pc.last','demo'));
 if(!store.get('pc.intro',0))$('#intro').hidden=false;
 requestAnimationFrame(frame);
